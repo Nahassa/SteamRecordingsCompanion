@@ -293,6 +293,16 @@
     <Style Selector="ListBoxItem:selected Border.tile">
       <Setter Property="BorderBrush" Value="{StaticResource Accent}" />
     </Style>
+    <!-- The session view's tiles are not ListBoxItems, so they carry their own hover and selection. -->
+    <Style Selector="ItemsControl.sessiontiles Border.tile:pointerover">
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    </Style>
+    <Style Selector="ItemsControl.sessiontiles Border.tile.selected">
+      <Setter Property="BorderBrush" Value="{StaticResource Accent}" />
+    </Style>
+    <Style Selector="ItemsControl.sessiontiles Border.tile:pointerover CheckBox.tick">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
     <!-- The tick shows on hover, and stays once ticked. -->
     <Style Selector="CheckBox.tick">
       <Setter Property="Opacity" Value="0" />
@@ -302,6 +312,11 @@
     </Style>
     <Style Selector="CheckBox.tick:checked">
       <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Border.session">
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+      <Setter Property="BorderThickness" Value="0,0,0,1" />
+      <Setter Property="Padding" Value="14,12" />
     </Style>
     <Style Selector="Border.pill.onimage">
       <Setter Property="Background" Value="#C80B1522" />

@@ -8,6 +8,9 @@ public enum LibraryView
 
     /// <summary>One row per clip, with its name and details.</summary>
     List,
+
+    /// <summary>One row per recording session, its matches summarised and its clips beside them.</summary>
+    Sessions,
 }
 
 /// <summary>Which view the main window opens in.</summary>
@@ -21,4 +24,7 @@ public enum StartupView
 
     /// <summary>Always the list, whatever was used last.</summary>
     List,
+
+    /// <summary>Always the sessions, whatever was used last.</summary>
+    Sessions,
 }
