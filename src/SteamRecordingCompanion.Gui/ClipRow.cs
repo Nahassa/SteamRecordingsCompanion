@@ -58,6 +58,18 @@ public sealed class ClipRow : INotifyPropertyChanged
     /// <summary>Recorded, for exported files the file's write time.</summary>
     public required DateTimeOffset RecordedAt { get; init; }
 
+    /// <summary>
+    /// The clip the right panel shows. The ListBox knows this for the grid and the list; the
+    /// session view draws its own tiles and needs it on the row.
+    /// </summary>
+    public bool IsSelected
+    {
+        get => _selected;
+        set { if (_selected == value) return; _selected = value; Raise(); }
+    }
+
+    private bool _selected;
+
     public bool IsChecked
     {
         get => _checked;

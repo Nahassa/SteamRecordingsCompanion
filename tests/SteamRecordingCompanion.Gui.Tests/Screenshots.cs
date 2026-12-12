@@ -171,6 +171,15 @@ public class Screenshots : IDisposable
         Save(window, "main-short-reel-dark");
     }
 
+    /// <summary>The session view: one row per recording session, the Inferno one holding two clips.</summary>
+    [AvaloniaFact]
+    public void Main_window_sessions_dark()
+    {
+        (SampleLibrary.Sample clip, SampleLibrary.Sample session) = SampleLibrary.SecondInInferno();
+        _library.Write(clip, within: session);
+        Save(Main(ThemeVariant.Dark, Core.Configuration.LibraryView.Sessions), "main-sessions-dark");
+    }
+
     [AvaloniaFact]
     public void Settings_naming_dark()
     {

@@ -137,6 +137,17 @@ public static class HighlightSelector
             .ToList();
 
     /// <summary>
+    /// How many kills the player made in [start, end), counting each victim of a labelled
+    /// multi-kill. Unlike <see cref="Engagements"/> nothing reaches outside the window, so
+    /// adjacent windows never count a kill twice.
+    /// </summary>
+    public static int KillCount(SessionTimeline timeline, TimeSpan start, TimeSpan end) =>
+        timeline.Entries
+            .Where(e => e.Type == "event" && e.Time >= start && e.Time < end)
+            .SelectMany(ToKills)
+            .Count();
+
+    /// <summary>
     /// The events that could bear on a clip covering [start, end). A labelled multi-kill carries
     /// its own duration and can begin just before the clip while still being what the clip is
     /// about, so the search reaches back by one engagement.

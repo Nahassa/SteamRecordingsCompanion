@@ -82,6 +82,7 @@ public sealed class AppSettings
     {
         StartupView.Grid => LibraryView.Grid,
         StartupView.List => LibraryView.List,
+        StartupView.Sessions => LibraryView.Sessions,
         _ => LibraryView,
     };
 

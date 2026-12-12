@@ -24,8 +24,8 @@ The second command returning anything means the branch is behind. Rebase or star
 
 ```bash
 dotnet build                                   # all four projects, 0 warnings expected
-dotnet test tests/SteamRecordingCompanion.Core.Tests  # 558 tests
-dotnet test tests/SteamRecordingCompanion.Gui.Tests   # 48 headless window tests
+dotnet test tests/SteamRecordingCompanion.Core.Tests  # 562 tests
+dotnet test tests/SteamRecordingCompanion.Gui.Tests   # 51 headless window tests
 SCREENSHOT_DIR=/some/dir dotnet test tests/SteamRecordingCompanion.Gui.Tests --filter Screenshots
 ```
 
@@ -93,6 +93,12 @@ rejoined in round 4. Steam closed the phase on leaving (it ends exactly on a `ga
 opened none on return, so "inside a phase" is not "in the match": `SessionTimeline.MatchSpans`
 also counts rounds that start after a phase closed. Measured gamemode values: 1 playing, 3 menu,
 4 loading.
+
+The same session shows the other way Steam splits a match: Inferno opened a 65-second phase holding
+round 1, closed it at 4:44.013 and opened the real match on the same millisecond, at round 1 again.
+`RecordingSession.MatchesIn` joins a piece to the match before it on the same map and mode when it
+starts where that one ended, or when no round 1 starts inside it; a round 1 after a gap is a new
+match. On this session that gives Inferno 23 rounds 11/15 and Mirage 23 rounds 15/15, kills/deaths.
 
 `NewClip` and `ClipSaver` write a clip in this layout. `ProtobufMessage` edits clip.pb in place,
 so fields not understood survive; the tests rewrite every real clip.pb and session.mpd with their

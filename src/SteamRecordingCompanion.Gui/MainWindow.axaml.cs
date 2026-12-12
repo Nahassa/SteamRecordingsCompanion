@@ -17,6 +17,7 @@ using SteamRecordingCompanion.Core.Steam;
 using SteamRecordingCompanion.Core.Thumbnails;
 using SteamRecordingCompanion.Core.Timelines;
 using SteamRecordingCompanion.Core.Youtube;
+using SteamRecordingCompanion.Core.Sessions;
 
 namespace SteamRecordingCompanion.Gui;
 
@@ -127,7 +128,16 @@ public sealed partial class MainWindow : Window
     private void Wire()
     {
         Clips.ItemsSource = _shown;
-        Clips.SelectionChanged += (_, _) => ShowSelected();
+        Clips.SelectionChanged += (_, _) =>
+        {
+            foreach (ClipRow row in _all) row.IsSelected = ReferenceEquals(row, Clips.SelectedItem);
+            ShowSelected();
+        };
+        // A tile in the session view selects its clip, as clicking one in the grid does.
+        SessionList.AddHandler(InputElement.TappedEvent, (_, e) =>
+        {
+            if ((e.Source as StyledElement)?.DataContext is ClipRow row) Clips.SelectedItem = row;
+        }, handledEventsToo: true);
 
 
         FolderChip.Click += async (_, _) => await OpenSettingsAsync(SettingsPage.Library);
@@ -143,8 +153,9 @@ public sealed partial class MainWindow : Window
 
         _rowTemplate = Clips.ItemTemplate;
         _rowPanel = Clips.ItemsPanel;
-        ViewGrid.IsCheckedChanged += (_, _) => { if (ViewGrid.IsChecked == true) SetView(grid: true); };
-        ViewList.IsCheckedChanged += (_, _) => { if (ViewList.IsChecked == true) SetView(grid: false); };
+        ViewGrid.IsCheckedChanged += (_, _) => { if (ViewGrid.IsChecked == true) SetView(LibraryView.Grid); };
+        ViewList.IsCheckedChanged += (_, _) => { if (ViewList.IsChecked == true) SetView(LibraryView.List); };
+        ViewSessions.IsCheckedChanged += (_, _) => { if (ViewSessions.IsChecked == true) SetView(LibraryView.Sessions); };
         Clips.SizeChanged += (_, _) => SizeTiles();
         StatusFilter.SelectionChanged += (_, _) =>
         {
@@ -285,15 +296,16 @@ public sealed partial class MainWindow : Window
 
     private void Restore()
     {
+        // The toggle still records the last view used; "Open clips in" may override it here.
+        LibraryView opening = Settings.OpeningView();
         _syncing = true;
         try
         {
             Upload.IsChecked = Settings.EnableYouTubeUpload;
             StopBeforeDeaths.IsChecked = Settings.StopBeforeDeaths;
-            // The toggle still records the last view used; "Open clips in" may override it here.
-            LibraryView opening = Settings.OpeningView();
-            ViewGrid.IsChecked = opening != LibraryView.List;
+            ViewGrid.IsChecked = opening == LibraryView.Grid;
             ViewList.IsChecked = opening == LibraryView.List;
+            ViewSessions.IsChecked = opening == LibraryView.Sessions;
             ApplyCuttingDefaults();
         }
         finally
@@ -302,18 +314,26 @@ public sealed partial class MainWindow : Window
         }
 
         UpdateFolderText();
-        SetView(ViewList.IsChecked != true, remember: false);
+        SetView(opening, remember: false);
         Reload(keepSelection: false);
     }
 
     // ---------------------------------------------------------------- grid and list
 
     /// <summary>
-    /// Shows the clips as a grid of tiles, as Steam's own Recordings view does, or as the list.
-    /// The same ListBox either way, so selection, ticks and every handler stay as they are.
+    /// Shows the clips as a grid of tiles, as Steam's own Recordings view does, as the list, or
+    /// by session. The grid and the list are the same ListBox; the session view draws the same
+    /// rows and leaves the ListBox, hidden, holding the selection, so every handler stays as it is.
     /// </summary>
-    private void SetView(bool grid, bool remember = true)
+    private void SetView(LibraryView view, bool remember = true)
     {
+        _view = view;
+        bool sessions = view == LibraryView.Sessions;
+        bool grid = view == LibraryView.Grid;
+        Clips.IsVisible = !sessions;
+        UpdateSessionsVisibility();
+        if (sessions) BuildSessions();
+
         Clips.Classes.Set("grid", grid);
         Clips.Classes.Set("clips", !grid);
         if (grid)
@@ -335,8 +355,47 @@ public sealed partial class MainWindow : Window
         SizeTiles();
 
         if (!remember || _syncing) return;
-        Settings.LibraryView = grid ? LibraryView.Grid : LibraryView.List;
+        Settings.LibraryView = view;
         Persist();
+    }
+
+    private LibraryView _view = LibraryView.Grid;
+
+    /// <summary>Timelines read for the session view, by path; dropped on every reload.</summary>
+    private readonly Dictionary<string, SessionTimeline?> _timelines = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly ObservableCollection<SessionRow> _sessions = new();
+
+    private void UpdateSessionsVisibility() =>
+        SessionScroll.IsVisible = _view == LibraryView.Sessions && _shown.Count > 0;
+
+    /// <summary>The clips on show, grouped by the session they were recorded in.</summary>
+    private void BuildSessions()
+    {
+        SessionList.ItemsSource ??= _sessions;
+        _sessions.Clear();
+        if (_view != LibraryView.Sessions) return;
+
+        var rows = _shown.Where(r => r.Listing is not null).ToDictionary(r => r.Listing!, r => r);
+        foreach (RecordingSession session in RecordingSession.Group(rows.Keys, LoadTimeline))
+        {
+            _sessions.Add(new SessionRow { Session = session, Clips = session.Clips.Select(c => rows[c]).ToList() });
+        }
+    }
+
+    private SessionTimeline? LoadTimeline(string path)
+    {
+        if (_timelines.TryGetValue(path, out SessionTimeline? known)) return known;
+        SessionTimeline? timeline = null;
+        try
+        {
+            timeline = SessionTimeline.Load(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            Log(LogLevel.Warning, $"Timeline unreadable for the session view: {path} ({ex.Message})");
+        }
+        return _timelines[path] = timeline;
     }
 
     private const double TileGutter = 6;
@@ -466,6 +525,7 @@ public sealed partial class MainWindow : Window
 
         foreach (ClipRow row in _all) row.PropertyChanged -= OnRowChanged;
         _all.Clear();
+        _timelines.Clear();
 
         _library = LibraryStateOf(Settings.InputFolder);
         switch (_library)
@@ -646,6 +706,8 @@ public sealed partial class MainWindow : Window
 
         _shown.Clear();
         foreach (ClipRow row in ofGame.Where(r => Passes(_filter, r))) _shown.Add(row);
+        BuildSessions();
+        UpdateSessionsVisibility();
 
         Clips.SelectedItem = _shown.FirstOrDefault(r => KeyOf(r) == keepSelected) ?? _shown.FirstOrDefault();
 

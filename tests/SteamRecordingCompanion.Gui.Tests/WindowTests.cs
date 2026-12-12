@@ -102,6 +102,70 @@ public class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void The_session_view_puts_clips_from_one_session_in_one_row_and_a_click_selects_a_clip()
+    {
+        (SampleLibrary.Sample clip, SampleLibrary.Sample session) = SampleLibrary.SecondInInferno();
+        _library.Write(clip, within: session);
+        MainWindow window = Open(s => s.LibraryView = Core.Configuration.LibraryView.Sessions);
+
+        Assert.True(Find<RadioButton>(window, "ViewSessions").IsChecked);
+        Assert.False(Find<ListBox>(window, "Clips").IsVisible);
+        Assert.True(Find<ScrollViewer>(window, "SessionScroll").IsVisible);
+
+        var sessions = ((IEnumerable<SessionRow>)Find<ItemsControl>(window, "SessionList").ItemsSource!).ToList();
+        Assert.Equal(5, sessions.Count);
+        SessionRow inferno = sessions[0];
+        Assert.Equal(2, inferno.Clips.Count);
+        Assert.Equal("Inferno", Assert.Single(inferno.Matches).Map);
+        // Recorded order within the session; and the very rows the other views show.
+        Assert.True(inferno.Clips[0].RecordedAt < inferno.Clips[1].RecordedAt);
+        Assert.All(sessions.SelectMany(s => s.Clips), r => Assert.Contains(r, Rows(window)));
+
+        // Click the first Inferno tile: the right panel follows, and the tile is marked selected.
+        Border tile = Find<ItemsControl>(window, "SessionList").GetVisualDescendants().OfType<Border>()
+            .First(b => b.Classes.Contains("tile") && ReferenceEquals(b.DataContext, inferno.Clips[0]));
+        Point centre = tile.TranslatePoint(new Point(tile.Bounds.Width / 2, tile.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(centre, MouseButton.Left);
+        window.MouseUp(centre, MouseButton.Left);
+        Settle(window);
+        Assert.Same(inferno.Clips[0], Find<ListBox>(window, "Clips").SelectedItem);
+        Assert.True(inferno.Clips[0].IsSelected);
+        Assert.False(inferno.Clips[1].IsSelected);
+        Assert.Contains("selected", tile.Classes);
+
+        // Ticks are shared: untick here, and the grid has it unticked too.
+        CheckBox tick = tile.GetVisualDescendants().OfType<CheckBox>().Single();
+        tick.IsChecked = false;
+        Find<RadioButton>(window, "ViewGrid").IsChecked = true;
+        Settle(window);
+        Assert.False(inferno.Clips[0].IsChecked);
+        Assert.True(Find<ListBox>(window, "Clips").IsVisible);
+        Assert.False(Find<ScrollViewer>(window, "SessionScroll").IsVisible);
+    }
+
+    [AvaloniaFact]
+    public void The_status_filter_applies_to_the_session_view()
+    {
+        var state = _library.State(s => s.LibraryView = Core.Configuration.LibraryView.Sessions);
+        Core.Steam.ClipFolder dust = Core.Steam.ClipFolder.Discover(_library.Root)
+            .Single(c => File.ReadAllText(c.TimelinePath!).Contains("\"Dust II\"", StringComparison.Ordinal));
+        string output = Path.Combine(_library.Output, "Dust II.mp4");
+        File.WriteAllText(output, "video");
+        state.Processed.MarkRemuxed(dust.Manifest.Id, dust.FolderName, "CS2 - Dust II", output);
+        var window = new MainWindow(state) { Width = 1280, Height = 780 };
+        window.Show();
+        Settle(window);
+
+        ComboBox status = Find<ComboBox>(window, "StatusFilter");
+        status.SelectedItem = status.Items.Cast<object>().Single(i => i.ToString()!.StartsWith("Remuxed", StringComparison.Ordinal));
+        Settle(window);
+
+        var sessions = ((IEnumerable<SessionRow>)Find<ItemsControl>(window, "SessionList").ItemsSource!).ToList();
+        SessionRow only = Assert.Single(sessions);
+        Assert.Equal("Dust II", Assert.Single(only.Matches).Map);
+    }
+
+    [AvaloniaFact]
     public void Ticking_a_tile_ticks_the_clip_and_clicking_it_selects_it()
     {
         MainWindow window = Open();

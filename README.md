@@ -78,7 +78,7 @@ the list, check on the right what each will become, then press the one button at
 `input → output`; click it to change either. Next to it are the log, Settings, and a ⋯ menu with
 *Reload clips* (F5) and *Fix timelines*.
 
-**Grid and list.** Clips open as a grid of 16:9 tiles, as in Steam's Recordings view: Steam's
+**Grid, list and sessions.** Clips open as a grid of 16:9 tiles, as in Steam's Recordings view: Steam's
 thumbnail stretched to fill the tile, the clip's length over a pair of scissors in the corner, and
 status badges (*Edited*, *Remuxed*, *Reel*, *Uploaded*, *Pending upload*, *Output missing*) on the
 image. The tile carries no name; click it and the panel on the right shows the name, details and
@@ -86,11 +86,23 @@ what the clip will become. The checkbox appears on hover and stays on a ticked t
 clips are dimmed rather than hidden.
 
 The toggle at the left of the toolbar switches to the list, one row per clip with its output name,
-map, mode, best moment, recording time, status and its own *Whole*/*Highlights* switch. Settings → Library →
-**Open clips in** sets the view the app starts in: *The view used last* (the default), *Grid* or
-*List*. The toggle switches views at any time either way.
+map, mode, best moment, recording time, status and its own *Whole*/*Highlights* switch.
 
 ![List view](docs/screenshots/main-list-dark.png)
+
+Its third button shows **sessions**: one row per Steam recording session, from starting the game
+to closing it. The row gives the day, start time, game and how long the session ran, then a line
+per match read from Steam's timeline (map, mode, rounds, length, and your kills and deaths), and
+the clips saved from that session as tiles in the order they were recorded. Steam's recording is
+one continuous buffer per session and is not split into matches, so neither is this view: the
+matches are a summary, the clips are what you saved. A match Steam restarted after warmup, or one
+you left and rejoined, counts once. Tiles here are the same clips as in the grid, so ticking or
+selecting one is shared, and the status and game filters apply.
+
+![Session view](docs/screenshots/main-sessions-dark.png)
+
+Settings → Library → **Open clips in** sets the view the app starts in: *The view used last* (the
+default), *Grid*, *List* or *Sessions*. The toggle switches views at any time either way.
 
 **Toolbar.** A status dropdown (*All*, *New*, *Remuxed*, *Reels made*, *Uploaded*, *Pending upload*,
 *Output missing*) filters the clips and says how many each holds; statuses no clip has are left
@@ -470,7 +482,7 @@ sign-in - and leaves the old folder where it was.
 ```
 src/SteamRecordingCompanion.Core/    net10.0, no UI reference - the whole pipeline
 src/SteamRecordingCompanion.Gui/     Avalonia window
-tests/                       Core: 558 tests; GUI: 48 headless tests. No ffmpeg or GPU needed
+tests/                       Core: 562 tests; GUI: 51 headless tests. No ffmpeg or GPU needed
 ```
 
 `Core/Steam/` reads what Steam writes beside a clip: `clip.pb` through a small protobuf

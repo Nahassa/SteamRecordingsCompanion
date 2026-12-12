@@ -12,7 +12,7 @@
   <Window.Resources>
     <!-- The grid: one tile per clip, at the aspect it is exported at. Name and details are in the right panel. -->
     <DataTemplate x:Key="TileTemplate" x:DataType="local:ClipRow">
-      <Border Classes="tile" Margin="4" CornerRadius="6" ClipToBounds="True" BorderThickness="2"
+      <Border Classes="tile" Classes.selected="{Binding IsSelected}" Margin="4" CornerRadius="6" ClipToBounds="True" BorderThickness="2"
               Background="{DynamicResource Raise}" Opacity="{Binding RowOpacity}">
         <Panel>
           <Image Source="{Binding Thumbnail}" Stretch="Fill" />
@@ -36,6 +36,58 @@
             </StackPanel>
           </Border>
         </Panel>
+      </Border>
+    </DataTemplate>
+
+    <!--
+      The session view: one row per recording session. When and what on the left, the matches
+      the timeline holds in the middle, and the clips saved from it as tiles - the same rows the
+      grid shows, so ticking or selecting one here is the same as there.
+    -->
+    <DataTemplate x:Key="SessionTemplate" x:DataType="local:SessionRow">
+      <Border Classes="session">
+        <Grid ColumnDefinitions="150,*">
+          <StackPanel Spacing="2">
+            <TextBlock Text="{Binding Day}" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding Time}" Classes="mute" />
+            <TextBlock Text="{Binding Detail}" Classes="mute" Margin="0,6,0,0" />
+            <TextBlock Text="{Binding Totals}" FontWeight="SemiBold" Margin="0,2,0,0"
+                       IsVisible="{Binding Totals, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                       ToolTip.Tip="Kills and deaths, from Steam's timeline." />
+            <TextBlock Text="{Binding ClipCount}" Classes="mute" />
+          </StackPanel>
+          <StackPanel Grid.Column="1" Spacing="8">
+            <ItemsControl ItemsSource="{Binding Matches}" IsVisible="{Binding HasMatches}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="local:MatchLine">
+                  <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,1">
+                    <Path Stroke="{DynamicResource Mute}" StrokeThickness="1.6" Stretch="Uniform" Data="M10,2 C6.7,2 4,4.6 4,7.9 C4,12.3 10,18 10,18 C10,18 16,12.3 16,7.9 C16,4.6 13.3,2 10,2 Z M10,5.6 A2.3,2.3 0 1,1 10,10.2 A2.3,2.3 0 1,1 10,5.6 Z"
+                          Width="12" Height="12" Margin="0,0,8,0" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
+                      <Run Text="{Binding Map}" FontWeight="SemiBold" />
+                      <Run Text="   " />
+                      <Run Text="{Binding Detail}" Foreground="{DynamicResource Mute}" />
+                    </TextBlock>
+                    <TextBlock Grid.Column="2" Text="{Binding KillsDeaths}" FontWeight="SemiBold" Margin="12,0,0,0"
+                               VerticalAlignment="Center" ToolTip.Tip="Kills / deaths in this match" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <ItemsControl Classes="sessiontiles" ItemsSource="{Binding Clips}" Margin="-4,0,0,0">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel Orientation="Horizontal" ItemWidth="200" ItemHeight="116" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="local:ClipRow">
+                  <ContentControl Content="{Binding}" ContentTemplate="{StaticResource TileTemplate}" Cursor="Hand" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Grid>
       </Border>
     </DataTemplate>
   </Window.Resources>
@@ -154,6 +206,10 @@
                   <Path Data="M2,4 H18 M2,10 H18 M2,16 H18"
                         Stroke="{DynamicResource Ink}" StrokeThickness="1.6" StrokeLineCap="Round" Width="14" Height="14" Stretch="Uniform" />
                 </RadioButton>
+                <RadioButton x:Name="ViewSessions" Classes="seg" GroupName="view" ToolTip.Tip="Sessions: one row per recording session">
+                  <Path Data="M2,3 H18 V7 H2 Z M2,9 H18 V17 H2 Z M5,12 H9 M11,12 H15"
+                        Stroke="{DynamicResource Ink}" StrokeThickness="1.6" Width="14" Height="14" Stretch="Uniform" />
+                </RadioButton>
               </StackPanel>
             </Border>
             <ComboBox x:Name="GameFilter" Grid.Column="1" MinWidth="150" Margin="0,0,8,0" VerticalAlignment="Center"
@@ -224,6 +280,9 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
+          <ScrollViewer x:Name="SessionScroll" HorizontalScrollBarVisibility="Disabled" IsVisible="False">
+            <ItemsControl x:Name="SessionList" ItemTemplate="{StaticResource SessionTemplate}" />
+          </ScrollViewer>
           <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center"
                       Spacing="12" MaxWidth="360" IsVisible="False">
             <TextBlock x:Name="EmptyText" Classes="mute" TextAlignment="Center" TextWrapping="Wrap" />

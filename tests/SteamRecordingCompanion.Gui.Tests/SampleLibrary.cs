@@ -52,6 +52,14 @@ public sealed class SampleLibrary : IDisposable
         };
     }
 
+    /// <summary>A short clip saved later in the Inferno session, the first of <see cref="Default"/>.</summary>
+    public static (Sample Clip, Sample Session) SecondInInferno()
+    {
+        Sample inferno = Default()[0];
+        return (new Sample("Inferno", 730, inferno.Start.AddSeconds(1600), 40,
+            new[] { (13, 10.0, 3) }, Color.Parse("#8C5E3C")), inferno);
+    }
+
     public AppState State(Action<AppSettings>? arrange = null)
     {
         var settings = new AppSettings
@@ -77,30 +85,37 @@ public sealed class SampleLibrary : IDisposable
         };
     }
 
-    public string Write(Sample sample)
+    /// <summary>
+    /// Writes a clip. With <paramref name="within"/>, the clip is a second one saved from that
+    /// sample's recording session: same session, same timeline, later in it.
+    /// </summary>
+    public string Write(Sample sample, Sample? within = null)
     {
+        Sample owner = within ?? sample;
         string stamp = sample.Start.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
+        string ownerStamp = owner.Start.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
         string clip = Path.Combine(Root, "clips", $"clip_{sample.AppId}_{stamp}");
-        string session = $"bg_{sample.AppId}_{stamp}";
-        string timeline = $"timeline_{stamp}";
+        string session = $"bg_{owner.AppId}_{ownerStamp}";
+        string timeline = $"timeline_{ownerStamp}";
         string video = Path.Combine(clip, "video", session);
         Directory.CreateDirectory(video);
         Directory.CreateDirectory(Path.Combine(clip, "timelines"));
 
-        // The recording session began five minutes before the clip.
+        // The recording session began five minutes before the owner's clip.
         const int lead = 300;
-        DateTimeOffset sessionStart = sample.Start.AddSeconds(-lead);
+        DateTimeOffset sessionStart = owner.Start.AddSeconds(-lead);
+        long startMs = (long)(sample.Start - sessionStart).TotalMilliseconds;
 
         File.WriteAllBytes(Path.Combine(clip, "clip.pb"), Manifest(
             timeline, sample.AppId, sessionStart.ToUnixTimeSeconds(), sample.Seconds * 1000L, session,
-            startMs: lead * 1000L));
+            startMs: startMs));
 
         File.WriteAllBytes(Path.Combine(video, "init-stream0.m4s"), new byte[] { 1 });
         int chunks = (int)Math.Ceiling(sample.Seconds / 3.0) + 1;
         for (int i = 1; i <= chunks; i++)
             File.WriteAllBytes(Path.Combine(video, $"chunk-stream0-{i:00000}.m4s"), new byte[] { 2 });
 
-        File.WriteAllText(Path.Combine(clip, "timelines", timeline + ".json"), Timeline(sample, lead));
+        File.WriteAllText(Path.Combine(clip, "timelines", timeline + ".json"), Timeline(owner, lead));
         Thumbnail(sample.Tint, Path.Combine(clip, "thumbnail.jpg"));
         return clip;
     }
