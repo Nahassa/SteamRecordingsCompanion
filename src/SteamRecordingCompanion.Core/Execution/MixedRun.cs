@@ -29,17 +29,21 @@ public static class MixedRun
     /// What the button says it will do, from how many clips of each kind are ticked. Written out
     /// so the button cannot promise one thing and do another: "Make 2 reels, remux 1 clip".
     /// </summary>
-    public static string Describe(int highlights, int whole, bool join)
+    public static string Describe(int highlights, int whole, bool join, int finished = 0)
     {
-        if (highlights + whole == 0) return "Nothing ticked";
+        if (highlights + whole + finished == 0) return "Nothing ticked";
 
-        var parts = new List<string>(2);
+        var parts = new List<string>(3);
+
+        if (finished > 0)
+            parts.Add($"Upload {Count(finished, "finished video")}");
 
         if (highlights > 0)
         {
-            parts.Add(join && highlights > 1
+            string reels = join && highlights > 1
                 ? $"Join {Count(highlights, "clip")} into one reel"
-                : $"Make {Count(highlights, "reel")}");
+                : $"Make {Count(highlights, "reel")}";
+            parts.Add(parts.Count == 0 ? reels : char.ToLowerInvariant(reels[0]) + reels[1..]);
         }
 
         if (whole > 0)
@@ -55,6 +59,69 @@ public static class MixedRun
 
     private static string Count(int n, string noun) =>
         n.ToString(CultureInfo.InvariantCulture) + " " + (n == 1 ? noun : noun + "s");
+
+    /// <summary>
+    /// The ticked clips whose finished file can be uploaded as it is: their upload failed or never
+    /// happened, and what is asked for now is what that file was made from.
+    ///
+    /// The request is worked out the way <see cref="RunAsync"/> would route it - reel, whole clip
+    /// cut by hand, join, or plain remux, joined or not - and compared with the signature recorded
+    /// when the file was made. A joined file is reused only when exactly the clips in it are
+    /// ticked again, joined; one clip of it, or the same clips plus another, is a different video.
+    /// Only meaningful when the run uploads.
+    /// </summary>
+    public static IReadOnlyList<PendingUpload> Reusable(
+        IReadOnlyList<ClipListing> highlights,
+        IReadOnlyList<ClipListing> whole,
+        bool join,
+        AppSettings settings,
+        ProcessedClipLog processed,
+        HighlightWindowOptions windowOptions,
+        Func<ClipListing, HighlightWindowOptions>? optionsFor = null,
+        Func<ClipListing, ClipEdit>? editFor = null)
+    {
+        // Each ticked clip's expected signature, and the clips it would be joined with.
+        var expected = new Dictionary<string, (string Signature, IReadOnlyList<ClipListing> Bucket)>(StringComparer.Ordinal);
+        HighlightWindowOptions Options(ClipListing l) => optionsFor?.Invoke(l) ?? windowOptions;
+
+        void Expect(IReadOnlyList<ClipListing> bucket, CutKind kind, bool cut)
+        {
+            bool joined = join && bucket.Count > 1;
+            foreach (ClipListing l in bucket)
+            {
+                string signature = cut
+                    ? CutSignature.Of(kind, joined, settings, Options(l), editFor?.Invoke(l))
+                    : CutSignature.Of(kind, joined, settings);
+                expected[l.Clip.Manifest.Id] = (signature, joined ? bucket : new[] { l });
+            }
+        }
+
+        Expect(highlights, CutKind.Reel, cut: true);
+        List<ClipListing> byHand = whole.Where(l => editFor?.Invoke(l).HasSections == true).ToList();
+        List<ClipListing> cutWhole = byHand.Count > 0 && join ? whole.ToList() : byHand;
+        Expect(cutWhole, CutKind.WholeCut, cut: true);
+        List<ClipListing> plain = whole.Except(cutWhole).ToList();
+        Expect(plain, join && plain.Count > 1 ? CutKind.Join : CutKind.Remux, cut: false);
+
+        var reusable = new List<PendingUpload>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach ((string id, (string _, IReadOnlyList<ClipListing> bucket)) in expected)
+        {
+            if (PendingUpload.For(processed, id) is not { } pending || !seen.Add(pending.OutputPath)) continue;
+
+            bool sameClips = pending.Entries.Select(e => e.Id).ToHashSet(StringComparer.Ordinal)
+                .SetEquals(bucket.Select(l => l.Clip.Manifest.Id));
+            bool sameCut = pending.Entries.All(e =>
+                e.CutSignature is { Length: > 0 } made
+                && expected.TryGetValue(e.Id, out var wanted)
+                && wanted.Signature == made);
+
+            if (sameClips && sameCut) reusable.Add(pending);
+        }
+
+        return reusable;
+    }
 
     /// <summary>
     /// Runs the reels first, then the whole clips. Reels first because they are the slow part
@@ -75,6 +142,31 @@ public static class MixedRun
         Func<ClipListing, ClipEdit>? editFor = null)
     {
         var outcomes = new List<ClipOutcome>();
+
+        // A clip whose finished file is still what is asked for is uploaded as it is, not cut
+        // again. A file that turns out missing or changed is handed back and cut afresh below.
+        if (settings.EnableYouTubeUpload && youtube is { IsAuthenticated: true })
+        {
+            IReadOnlyList<PendingUpload> reusable = Reusable(
+                highlights, whole, join, settings, processed, windowOptions, optionsFor, editFor);
+
+            if (reusable.Count > 0)
+            {
+                (IReadOnlyList<ClipOutcome> uploaded, IReadOnlyList<PendingUpload> refused) = await batch
+                    .UploadExistingAsync(
+                        reusable, settings, processed, youtube,
+                        highlights.Concat(whole).ToDictionary(l => l.Clip.Manifest.Id, StringComparer.Ordinal),
+                        progress, ct)
+                    .ConfigureAwait(false);
+                outcomes.AddRange(uploaded);
+
+                var done = reusable.Except(refused)
+                    .SelectMany(p => p.Entries.Select(e => e.Id))
+                    .ToHashSet(StringComparer.Ordinal);
+                highlights = highlights.Where(l => !done.Contains(l.Clip.Manifest.Id)).ToList();
+                whole = whole.Where(l => !done.Contains(l.Clip.Manifest.Id)).ToList();
+            }
+        }
 
         if (highlights.Count > 0)
         {

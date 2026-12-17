@@ -140,6 +140,7 @@ public sealed partial class MainWindow : Window
         FixTimelinesItem.Click += async (_, _) => await FixTimelinesAsync();
         CleanupItem.Click += async (_, _) => await OpenCleanupAsync();
         CleanupButton.Click += async (_, _) => await OpenCleanupAsync();
+        UploadPendingItem.Click += async (_, _) => await UploadPendingAsync();
 
         _rowTemplate = Clips.ItemTemplate;
         _rowPanel = Clips.ItemsPanel;
@@ -179,12 +180,13 @@ public sealed partial class MainWindow : Window
             if (_syncing) return;
             Settings.EnableYouTubeUpload = Upload.IsChecked == true;
             Persist();
+            UpdateRunPanel();
             ShowSelected();
         };
 
         foreach (NumericUpDown box in new[] { MinKills, Intro, Outro })
-            box.ValueChanged += (_, _) => { if (!_syncing) RefreshTimeline(); };
-        StopBeforeDeaths.IsCheckedChanged += (_, _) => { if (!_syncing) RefreshTimeline(); };
+            box.ValueChanged += (_, _) => { if (!_syncing) { RefreshTimeline(); UpdateRunPanel(); } };
+        StopBeforeDeaths.IsCheckedChanged += (_, _) => { if (!_syncing) { RefreshTimeline(); UpdateRunPanel(); } };
         CutQuiet.IsCheckedChanged += (_, _) => { if (!_syncing) SetCutQuiet(CutQuiet.IsChecked == true); };
         Timeline.SectionEdited += (_, e) => EditSections(e.Span, e.Action);
         ResetSections.Click += (_, _) => ResetSectionsOfSelected();
@@ -721,6 +723,21 @@ public sealed partial class MainWindow : Window
         int reels = ticked.Count(r => r.Mode == ClipMode.Highlights);
         int whole = ticked.Count - reels;
 
+        // Clips whose finished file goes up as it is are not cut again, so the button says so.
+        int finished = 0;
+        if (!_busy && UploadWillRun())
+        {
+            IReadOnlyList<PendingUpload> reusable = Reusable(ticked, OptionsFor);
+            var reused = reusable.SelectMany(p => p.Entries.Select(e => e.Id)).ToHashSet(StringComparer.Ordinal);
+            finished = reusable.Count;
+            reels = ticked.Count(r => r.Mode == ClipMode.Highlights && !reused.Contains(KeyOf(r)));
+            whole = ticked.Count(r => r.Mode == ClipMode.Whole && !reused.Contains(KeyOf(r)));
+        }
+
+        int pending = PendingUpload.All(_state.Processed).Count;
+        UploadPendingItem.Header = pending == 0 ? "Upload pending videos" : $"Upload pending videos ({pending})";
+        UploadPendingItem.IsEnabled = pending > 0 && !_busy;
+
         _syncing = true;
         try
         {
@@ -754,8 +771,82 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            Go.Content = MixedRun.Describe(reels, whole, Join.IsChecked == true);
+            Go.Content = MixedRun.Describe(reels, whole, Join.IsChecked == true, finished);
             Go.IsEnabled = ticked.Count > 0;
+        }
+    }
+
+    /// <summary>Whether pressing Run now would upload: switched on, and YouTube usable.</summary>
+    private bool UploadWillRun() => Settings.EnableYouTubeUpload && _state.UseYouTube;
+
+    /// <summary>The ticked clips whose finished file Run would upload as it is, worked out as Run will.</summary>
+    private IReadOnlyList<PendingUpload> Reusable(List<ClipRow> ticked, Func<ClipListing, HighlightWindowOptions> optionsFor) =>
+        MixedRun.Reusable(
+            ticked.Where(r => r.Mode == ClipMode.Highlights && r.Listing is not null).Select(r => r.Listing!).ToList(),
+            ticked.Where(r => r.Mode == ClipMode.Whole && r.Listing is not null).Select(r => r.Listing!).ToList(),
+            Join.IsChecked == true, Settings, _state.Processed, WindowOptions(), optionsFor, EditOf);
+
+    /// <summary>
+    /// Uploads every finished file whose upload failed or never happened, whatever is ticked or
+    /// shown, without cutting anything. A file that is missing or has changed since it was made
+    /// is left alone and named in the log; running its clip cuts it afresh.
+    /// </summary>
+    private async Task UploadPendingAsync()
+    {
+        IReadOnlyList<PendingUpload> pending = PendingUpload.All(_state.Processed);
+        if (pending.Count == 0 || _busy) return;
+
+        if (!_state.UseYouTube)
+        {
+            await Dialog.ShowAsync(this, "YouTube is not set up", "Uploading needs the YouTube sign-in set up in Settings.");
+            return;
+        }
+
+        if (!_youtube.IsAuthenticated)
+        {
+            UploadResult auth = await _youtube.AuthenticateAsync();
+            if (!auth.Success)
+            {
+                await Dialog.ShowAsync(this, "YouTube sign-in failed", auth.Error ?? "Sign-in did not complete.");
+                return;
+            }
+        }
+
+        _cancellation = new CancellationTokenSource();
+        SetBusy(true);
+        ResetProgress(pending.Count);
+        ShowLog();
+        Log(LogLevel.Info, $"Uploading {pending.Count} finished video(s) whose upload is still owed.");
+
+        try
+        {
+            var listings = _all.Where(r => r.Listing is not null)
+                .ToDictionary(r => KeyOf(r), r => r.Listing!, StringComparer.Ordinal);
+            (IReadOnlyList<ClipOutcome> outcomes, IReadOnlyList<PendingUpload> refused) = await _clipBatch
+                .UploadExistingAsync(pending, Settings, _state.Processed, _youtube, listings,
+                    new Progress<BatchProgress>(ShowProgress), _cancellation.Token);
+
+            int failed = outcomes.Count(o => !o.Succeeded);
+            Reload(keepSelection: true);
+            SetStatus(failed + refused.Count == 0
+                ? $"Uploaded {outcomes.Count} finished video(s)."
+                : $"Uploaded {outcomes.Count - failed}; {failed + refused.Count} not uploaded. The log has the details.");
+        }
+        catch (OperationCanceledException)
+        {
+            Log(LogLevel.Warning, "Cancelled.");
+            SetStatus("Cancelled.");
+        }
+        catch (Exception ex)
+        {
+            Log(LogLevel.Error, ex.Message);
+            SetStatus("Failed. The log has the details.");
+        }
+        finally
+        {
+            SetBusy(false);
+            _cancellation.Dispose();
+            _cancellation = null;
         }
     }
 
@@ -946,6 +1037,7 @@ public sealed partial class MainWindow : Window
         _state.SaveEdits(m => Log(LogLevel.Warning, m));
         row.IsEdited = edit.HasSections;
         RefreshTimeline();
+        UpdateRunPanel();
     }
 
     private void SetCutQuiet(bool cut)
@@ -1015,6 +1107,13 @@ public sealed partial class MainWindow : Window
             if (h.PlantedBomb) context.Add("you planted");
             if (h.DefusedBomb) context.Add("you defused");
             lines.Add(context.Count > 0 ? $"Best moment: {h.Describe()}, {string.Join(", ", context)}." : $"Best moment: {h.Describe()}.");
+        }
+
+        if (listing.Status.PendingUpload)
+        {
+            lines.Add(listing.Status.UploadError is { Length: > 0 } error
+                ? $"Upload failed: {error} The finished file is kept; Run with Upload on sends it as it is."
+                : "Made, not uploaded yet. Run with Upload on sends the finished file as it is.");
         }
 
         ClipInfo.Text = string.Join(Environment.NewLine, lines);

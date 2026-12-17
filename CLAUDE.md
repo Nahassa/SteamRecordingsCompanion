@@ -24,8 +24,8 @@ The second command returning anything means the branch is behind. Rebase or star
 
 ```bash
 dotnet build                                   # all four projects, 0 warnings expected
-dotnet test tests/SteamRecordingCompanion.Core.Tests  # 558 tests
-dotnet test tests/SteamRecordingCompanion.Gui.Tests   # 49 headless window tests
+dotnet test tests/SteamRecordingCompanion.Core.Tests  # 571 tests
+dotnet test tests/SteamRecordingCompanion.Gui.Tests   # 51 headless window tests
 SCREENSHOT_DIR=/some/dir dotnet test tests/SteamRecordingCompanion.Gui.Tests --filter Screenshots
 ```
 
@@ -121,6 +121,13 @@ Exit code 0 has never been evidence here.
   bin, never an outright delete. Steam clip outputs are no longer moved
   on upload (the log is the record); if anything ever moves one, call
   `ProcessedClipLog.MoveOutput`. `LocateOutput` finds files older versions moved into `uploaded`.
+
+- Retrying a failed upload (`ClipBatchService.UploadExistingAsync`) needs the same proof the other
+  way round: the finished file's video md5 must still be `OutputVideoMd5`, or it is refused and
+  the clip cut again. Run reuses a file only when `CutSignature` - kind of cut, join, every cut
+  option and edit - matches what is asked now; a joined file only for exactly its clips. Every
+  path uploads through `UploadOutputAsync`, which records `UploadError` on failure, so a retry
+  sends the title and description (chapters included) recorded at cut time.
 
 ## Architecture
 

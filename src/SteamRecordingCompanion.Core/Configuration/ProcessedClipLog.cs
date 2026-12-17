@@ -63,6 +63,24 @@ public sealed record ProcessedClip
     /// <summary>When the clip folder was moved to the Recycle Bin by this app.</summary>
     public DateTimeOffset? SourceDeletedAt { get; init; }
 
+    /// <summary>
+    /// The YouTube description worked out when the output was made, chapters included. An
+    /// upload that failed is retried with exactly this, because the chapters come from the
+    /// cut's parts, which exist only while the cut is being made. Absent from older entries.
+    /// </summary>
+    public string? Description { get; init; }
+
+    /// <summary>
+    /// What was asked for when the output was made: see <see cref="Execution.CutSignature"/>. A
+    /// run that asks for the same again uploads the existing file instead of cutting it anew.
+    /// </summary>
+    public string? CutSignature { get; init; }
+
+    /// <summary>Why the last upload of this output failed, until one succeeds.</summary>
+    public string? UploadError { get; init; }
+
+    public DateTimeOffset? UploadFailedAt { get; init; }
+
     public ClipState State =>
         UploadedAt is not null ? ClipState.Uploaded
         : RemuxedAt is not null ? ClipState.Remuxed
@@ -137,7 +155,8 @@ public sealed class ProcessedClipLog
     public void MarkRemuxed(
         string id, string clipFolder, string title,
         string outputPath = "", DateTimeOffset? recordedAt = null, bool cutToHighlights = false,
-        string? outputVideoMd5 = null, long? sourceBytes = null)
+        string? outputVideoMd5 = null, long? sourceBytes = null,
+        string? description = null, string? cutSignature = null)
     {
         ProcessedClip existing = Find(id) ?? new ProcessedClip { Id = id };
         _entries[id] = existing with
@@ -151,8 +170,28 @@ public sealed class ProcessedClipLog
             OutputVideoMd5 = outputVideoMd5,
             SourceBytes = sourceBytes,
             SourceDeletedAt = null,
+            Description = description,
+            CutSignature = cutSignature,
+            UploadError = null,
+            UploadFailedAt = null,
         };
     }
+
+    /// <summary>Records why an upload failed. The output stays recorded as made, waiting for a retry.</summary>
+    public void MarkUploadFailed(string id, string reason)
+    {
+        if (Find(id) is { } existing)
+            _entries[id] = existing with { UploadError = reason, UploadFailedAt = DateTimeOffset.UtcNow };
+    }
+
+    /// <summary>Every entry written to the same output: one for a single clip, several for a join.</summary>
+    public IReadOnlyList<ProcessedClip> SharingOutput(string outputPath) =>
+        outputPath.Length == 0
+            ? Array.Empty<ProcessedClip>()
+            : _entries.Values
+                .Where(e => string.Equals(e.OutputPath, outputPath, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(e => e.RecordedAt ?? DateTimeOffset.MinValue)
+                .ToList();
 
     /// <summary>
     /// Follows an output that was moved - into "uploaded" after an upload - so the log keeps
@@ -179,6 +218,8 @@ public sealed class ProcessedClipLog
         {
             UploadedAt = DateTimeOffset.UtcNow,
             YouTubeVideoId = youTubeVideoId,
+            UploadError = null,
+            UploadFailedAt = null,
         };
     }
 

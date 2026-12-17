@@ -99,6 +99,32 @@ public class Screenshots : IDisposable
         Save(window, "main-uploaded-dark");
     }
 
+    /// <summary>A clip whose upload failed: the reason in the right panel, and Run offering the finished file.</summary>
+    [AvaloniaFact]
+    public void Main_window_upload_failed_dark()
+    {
+        Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
+        AppState state = _library.State(s => s.EnableYouTubeUpload = true, useYouTube: true);
+        Core.Steam.ClipFolder dust = Core.Steam.ClipFolder.Discover(_library.Root)
+            .Single(c => File.ReadAllText(c.TimelinePath!).Contains("\"Dust II\"", StringComparison.Ordinal));
+        string output = Path.Combine(_library.Output, "Dust II.mp4");
+        File.WriteAllText(output, "video");
+        state.Processed.MarkRemuxed(dust.Manifest.Id, dust.FolderName, "CS2 - Dust II", output,
+            cutSignature: Core.Execution.CutSignature.Of(Core.Execution.CutKind.Remux, joined: false, state.Settings));
+        state.Processed.MarkUploadFailed(dust.Manifest.Id, "The request cannot be completed because you have exceeded your quota.");
+
+        var window = new MainWindow(state) { Width = 1280, Height = 780 };
+        window.Show();
+        Settle();
+        var list = window.FindControl<ListBox>("Clips")!;
+        var rows = ((IEnumerable<ClipRow>)list.ItemsSource!).ToList();
+        ClipRow row = rows.Single(r => r.Detail.StartsWith("Dust", StringComparison.Ordinal));
+        foreach (ClipRow r in rows) r.IsChecked = ReferenceEquals(r, row);
+        row.Mode = Core.Execution.ClipMode.Whole;
+        list.SelectedItem = row;
+        Save(window, "main-upload-failed-dark");
+    }
+
     /// <summary>A clean install: no folders set, so the list asks for the Steam recording folder.</summary>
     [AvaloniaFact]
     public void Main_window_first_run_dark()

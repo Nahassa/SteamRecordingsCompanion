@@ -23,7 +23,7 @@
             <Border Classes="pill onimage" IsVisible="{Binding ShowRemuxed}"><TextBlock Text="Remuxed" Foreground="#D5DEEA" /></Border>
             <Border Classes="pill onimage" IsVisible="{Binding ShowReel}"><TextBlock Text="Reel" Foreground="#FF9E8A" /></Border>
             <Border Classes="pill onimage" IsVisible="{Binding ShowUploaded}"><TextBlock Text="Uploaded" Foreground="#7FE0A8" /></Border>
-            <Border Classes="pill onimage" IsVisible="{Binding ShowPending}"><TextBlock Text="Pending upload" Foreground="#D6B8F2" /></Border>
+            <Border Classes="pill onimage" IsVisible="{Binding ShowPending}" ToolTip.Tip="{Binding PendingTip}"><TextBlock Text="Pending upload" Foreground="#D6B8F2" /></Border>
             <Border Classes="pill onimage" IsVisible="{Binding ShowMissing}"><TextBlock Text="Output missing" Foreground="#F5CF6E" /></Border>
           </StackPanel>
           <Border Background="#B0000000" CornerRadius="4" Padding="5,1" Margin="6,0,0,6"
@@ -73,6 +73,7 @@
               <MenuItem x:Name="ReloadItem" Header="Reload clips" InputGesture="F5" />
               <MenuItem x:Name="FixTimelinesItem" Header="Fix timelines" />
               <Separator />
+              <MenuItem x:Name="UploadPendingItem" Header="Upload pending videos" />
               <MenuItem x:Name="CleanupItem" Header="Delete processed clips..." />
             </MenuFlyout>
           </Button.Flyout>
@@ -209,7 +210,7 @@
                     <Border Classes="pill" IsVisible="{Binding ShowRemuxed}"><TextBlock Text="Remuxed" Foreground="{DynamicResource PillDone}" /></Border>
                     <Border Classes="pill" IsVisible="{Binding ShowReel}"><TextBlock Text="Reel made" Foreground="{DynamicResource PillReel}" /></Border>
                     <Border Classes="pill" IsVisible="{Binding ShowUploaded}"><TextBlock Text="Uploaded" Foreground="{DynamicResource PillUp}" /></Border>
-                    <Border Classes="pill" IsVisible="{Binding ShowPending}"><TextBlock Text="Pending upload" Foreground="{DynamicResource PillWait}" /></Border>
+                    <Border Classes="pill" IsVisible="{Binding ShowPending}" ToolTip.Tip="{Binding PendingTip}"><TextBlock Text="Pending upload" Foreground="{DynamicResource PillWait}" /></Border>
                     <Border Classes="pill" IsVisible="{Binding ShowMissing}"><TextBlock Text="Output missing" Foreground="{DynamicResource PillWarn}" /></Border>
                     <Border Classes="pill" IsVisible="{Binding IsEdited}" ToolTip.Tip="Sections marked or dropped by hand."><TextBlock Text="Edited" Foreground="{DynamicResource Example}" /></Border>
                     <Border Classes="seg small" IsVisible="{Binding IsSteamClip}" Margin="6,0,0,0"

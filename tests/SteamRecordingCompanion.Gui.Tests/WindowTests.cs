@@ -125,6 +125,50 @@ public class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void A_clip_whose_upload_failed_says_why_and_run_offers_to_upload_its_finished_file()
+    {
+        var state = _library.State(s => s.EnableYouTubeUpload = true, useYouTube: true);
+        Core.Steam.ClipFolder dust = Core.Steam.ClipFolder.Discover(_library.Root)
+            .Single(c => File.ReadAllText(c.TimelinePath!).Contains("\"Dust II\"", StringComparison.Ordinal));
+        string output = Path.Combine(_library.Output, "Dust II.mp4");
+        File.WriteAllText(output, "video");
+        state.Processed.MarkRemuxed(dust.Manifest.Id, dust.FolderName, "CS2 - Dust II", output,
+            cutSignature: Core.Execution.CutSignature.Of(Core.Execution.CutKind.Remux, joined: false, state.Settings));
+        state.Processed.MarkUploadFailed(dust.Manifest.Id, "The request cannot be completed because you have exceeded your quota.");
+
+        var window = new MainWindow(state) { Width = 1280, Height = 780 };
+        window.Show();
+        Settle(window);
+
+        ClipRow row = Rows(window).Single(r => r.Detail.StartsWith("Dust", StringComparison.Ordinal));
+        Assert.True(row.ShowPending);
+        Assert.Contains("exceeded your quota", row.PendingTip, StringComparison.Ordinal);
+        Assert.Equal("Upload pending videos (1)", Find<MenuItem>(window, "UploadPendingItem").Header);
+
+        Find<ListBox>(window, "Clips").SelectedItem = row;
+        Settle(window);
+        Assert.Contains("Upload failed: The request cannot be completed", Find<TextBlock>(window, "ClipInfo").Text, StringComparison.Ordinal);
+
+        // Only that clip ticked, as a whole clip: its finished file is what Run would make, so it goes up as it is.
+        foreach (ClipRow r in Rows(window)) r.IsChecked = ReferenceEquals(r, row);
+        row.Mode = Core.Execution.ClipMode.Whole;
+        Settle(window);
+        Button go = Find<Button>(window, "Go");
+        Assert.Equal("Upload 1 finished video", go.Content);
+
+        // Asked for as a reel, it would be a different file, so it is cut.
+        row.Mode = Core.Execution.ClipMode.Highlights;
+        Settle(window);
+        Assert.Equal("Make 1 reel", go.Content);
+
+        // With upload off there is nothing to send.
+        row.Mode = Core.Execution.ClipMode.Whole;
+        Find<ToggleSwitch>(window, "Upload").IsChecked = false;
+        Settle(window);
+        Assert.Equal("Remux 1 clip", go.Content);
+    }
+
+    [AvaloniaFact]
     public void Ticking_a_tile_ticks_the_clip_and_clicking_it_selects_it()
     {
         MainWindow window = Open();

@@ -44,6 +44,11 @@ public sealed class ClipRow : INotifyPropertyChanged
     public bool ShowReel => Status.CutToHighlights;
     public bool ShowUploaded => Status.Uploaded;
     public bool ShowPending => Status.PendingUpload;
+
+    /// <summary>What the Pending upload badge says on hover: why, when the last attempt failed.</summary>
+    public string PendingTip => Status.UploadError is { Length: > 0 } error
+        ? $"Upload failed: {error}\nRun uploads the finished file; nothing is cut again."
+        : "Made, not uploaded yet. Run with Upload on uploads the finished file.";
     public bool ShowMissing => Status.OutputMissing;
 
     /// <summary>Sections marked or dropped by hand, so the row says its output is not the automatic one.</summary>
@@ -133,7 +138,7 @@ public sealed class ClipRow : INotifyPropertyChanged
                  {
                      nameof(Status), nameof(IsProcessed), nameof(RowOpacity), nameof(ShowNew),
                      nameof(ShowRemuxed), nameof(ShowReel), nameof(ShowUploaded),
-                     nameof(ShowPending), nameof(ShowMissing),
+                     nameof(ShowPending), nameof(PendingTip), nameof(ShowMissing),
                  })
         {
             Raise(name);

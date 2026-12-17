@@ -375,6 +375,28 @@ the time differs in every title — which it does, so the literal *Also remove t
 A scoreline survives it (`Ace 13-9 comeback` has two groups, not three), and so does a date that
 was never followed by a time.
 
+**When an upload fails** (quota, sign-in, a dropped connection, a cancelled run), the finished
+file stays in the Finished videos folder, the clip shows *Pending upload*, and the reason is in
+the right panel and on the badge's tooltip. Nothing has to be cut again:
+
+- **Run** with Upload on uploads the finished file as it is when what is ticked would make that
+  same file: the same mode, cut options, sections and join. The button then says *Upload 1
+  finished video*. Ask for something different, a new Min kills or a reel instead of the whole
+  clip, and it is cut afresh. A joined video goes up again only with exactly its clips ticked,
+  joined.
+- **⋯ → Upload pending videos** sends every finished file still waiting, whatever is ticked or
+  shown.
+
+Either way the file is checked first: its video stream is hashed and compared with the
+fingerprint recorded when it was made. A file that is missing or has changed is not uploaded;
+running its clip cuts it again. Title and description are the ones worked out when the file was
+made, chapter list included, unless the clip has been renamed since. Files made before this
+version have no recorded description, so they go up without the chapter list.
+
+One case it cannot catch: if the app closes after YouTube has accepted a video but before the log
+is saved, the clip still reads as pending, and a retry uploads a second copy. Check your channel
+when a run was cut off mid-upload.
+
 A clip folder names its game only by Steam app id. Counter-Strike 2 is built in; anything
 else is named under **Game names** in settings, as `app id = name` lines.
 
@@ -470,7 +492,7 @@ sign-in - and leaves the old folder where it was.
 ```
 src/SteamRecordingCompanion.Core/    net10.0, no UI reference - the whole pipeline
 src/SteamRecordingCompanion.Gui/     Avalonia window
-tests/                       Core: 558 tests; GUI: 49 headless tests. No ffmpeg or GPU needed
+tests/                       Core: 571 tests; GUI: 51 headless tests. No ffmpeg or GPU needed
 ```
 
 `Core/Steam/` reads what Steam writes beside a clip: `clip.pb` through a small protobuf

@@ -52,7 +52,7 @@ public sealed class SampleLibrary : IDisposable
         };
     }
 
-    public AppState State(Action<AppSettings>? arrange = null)
+    public AppState State(Action<AppSettings>? arrange = null, bool useYouTube = false)
     {
         var settings = new AppSettings
         {
@@ -73,7 +73,7 @@ public sealed class SampleLibrary : IDisposable
             SettingsPath = Path.Combine(Data, "settings.json"),
             NamesPath = Path.Combine(Data, "names.json"),
             EditsPath = Path.Combine(Data, "edits.json"),
-            UseYouTube = false,
+            UseYouTube = useYouTube,
         };
     }
 
