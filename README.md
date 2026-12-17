@@ -470,7 +470,7 @@ sign-in - and leaves the old folder where it was.
 ```
 src/SteamRecordingCompanion.Core/    net10.0, no UI reference - the whole pipeline
 src/SteamRecordingCompanion.Gui/     Avalonia window
-tests/                       Core: 558 tests; GUI: 48 headless tests. No ffmpeg or GPU needed
+tests/                       Core: 558 tests; GUI: 49 headless tests. No ffmpeg or GPU needed
 ```
 
 `Core/Steam/` reads what Steam writes beside a clip: `clip.pb` through a small protobuf

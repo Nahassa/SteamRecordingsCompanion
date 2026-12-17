@@ -763,6 +763,24 @@ public sealed partial class MainWindow : Window
     private TimeSpan Buffer => TimeSpan.FromSeconds(Math.Max(1, Settings.MaxClipSeconds));
 
     /// <summary>How this one clip is cut: the run panel's options, adjusted for its length and its own choices.</summary>
+    /// <summary>
+    /// Every ticked clip's cut options, worked out now and handed to the run as a lookup.
+    ///
+    /// The run asks for them clip by clip, and after its first await it is no longer on the UI
+    /// thread. Asking <see cref="OptionsFor"/> there read the Min kills, Intro and Outro boxes
+    /// from a worker thread: the first clip of every run was cut and each one after it failed
+    /// with "Call from invalid thread".
+    /// </summary>
+    internal Func<ClipListing, HighlightWindowOptions> OptionsSnapshot(IEnumerable<ClipRow> rows)
+    {
+        Dispatcher.UIThread.VerifyAccess();
+        var options = new Dictionary<string, HighlightWindowOptions>(StringComparer.Ordinal);
+        foreach (ClipListing listing in rows.Select(r => r.Listing).OfType<ClipListing>())
+            options[listing.Clip.Manifest.Id] = OptionsFor(listing);
+        HighlightWindowOptions fallback = WindowOptions();
+        return listing => options.TryGetValue(listing.Clip.Manifest.Id, out HighlightWindowOptions? o) ? o : fallback;
+    }
+
     private HighlightWindowOptions OptionsFor(ClipListing listing) =>
         ClipCut.For(listing.Clip.Manifest, Buffer, WindowOptions(),
             _state.Edits.For(listing.Clip.Manifest.Id).CutQuietStretches);
@@ -1208,6 +1226,8 @@ public sealed partial class MainWindow : Window
 
         var progress = new Progress<BatchProgress>(ShowProgress);
         YouTubeClient? youtube = _state.UseYouTube ? _youtube : null;
+        // Read now, on the UI thread: the run asks per clip from wherever it has got to.
+        Func<ClipListing, HighlightWindowOptions> optionsFor = OptionsSnapshot(ticked);
 
         try
         {
@@ -1218,7 +1238,7 @@ public sealed partial class MainWindow : Window
                 ticked.Where(r => r.Mode == ClipMode.Highlights).Select(r => r.Listing!).ToList(),
                 ticked.Where(r => r.Mode == ClipMode.Whole).Select(r => r.Listing!).ToList(),
                 join, Settings, _state.Processed, WindowOptions(), youtube, progress, _cancellation.Token,
-                OptionsFor, EditOf);
+                optionsFor, EditOf);
 
             int failed = outcomes.Count(o => !o.Succeeded);
             Reload(keepSelection: true);

@@ -102,6 +102,29 @@ public class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void A_run_reads_each_clips_options_up_front_so_later_clips_can_ask_from_a_worker_thread()
+    {
+        MainWindow window = Open();
+        Find<NumericUpDown>(window, "Intro").Value = 9;
+        Find<NumericUpDown>(window, "MinKills").Value = 2;
+        List<ClipRow> rows = Rows(window);
+        Func<Core.Execution.ClipListing, Core.Steam.HighlightWindowOptions> optionsFor = window.OptionsSnapshot(rows);
+        var expected = rows.Select(r => optionsFor(r.Listing!)).ToList();
+
+        // Changed after the run started: the run keeps what it was started with.
+        Find<NumericUpDown>(window, "Intro").Value = 30;
+
+        // The run asks from wherever its last await resumed. Reading the boxes there is what
+        // failed every clip after the first with "Call from invalid thread".
+        var asked = Task.Run(() => rows.Select(r => optionsFor(r.Listing!)).ToList()).GetAwaiter().GetResult();
+
+        Assert.Equal(expected, asked);
+        // A clip trimmed in Steam is cut without an intro; the whole-match clips keep the 9 s.
+        Assert.Contains(asked, o => o.Intro == TimeSpan.FromSeconds(9));
+        Assert.DoesNotContain(asked, o => o.Intro == TimeSpan.FromSeconds(30));
+    }
+
+    [AvaloniaFact]
     public void Ticking_a_tile_ticks_the_clip_and_clicking_it_selects_it()
     {
         MainWindow window = Open();
