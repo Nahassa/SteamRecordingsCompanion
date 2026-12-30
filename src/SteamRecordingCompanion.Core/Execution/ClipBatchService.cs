@@ -363,11 +363,18 @@ public sealed class ClipBatchService
                 + (remux.AspectOverridden ? " (stretched, video copied)" : " (video copied)"));
 
             string title = ClipTitleFor(listing, settings, remux.OutputPath);
+            string description = TitleTemplate.Expand(
+                settings.YouTubeDescriptionTemplate, remux.OutputPath,
+                settings.YouTubeTitleTimestamp, settings.YouTubeRemoveTextPatterns,
+                highlight: listing.Highlight, recordedAt: listing.RecordedAt,
+                game: listing.GameName);
 
             processed.MarkRemuxed(
                 manifest.Id, listing.Clip.FolderName, title, remux.OutputPath, listing.RecordedAt,
                 outputVideoMd5: await FingerprintAsync(remux.OutputPath, ct).ConfigureAwait(false),
-                sourceBytes: SourceBytesOf(listing.Clip));
+                sourceBytes: SourceBytesOf(listing.Clip),
+                description: description,
+                cutSignature: CutSignature.Of(CutKind.Remux, joined: false, settings));
 
             var outcome = new ClipOutcome
             {
@@ -380,7 +387,9 @@ public sealed class ClipBatchService
 
             if (youtube is null) return outcome;
 
-            return await UploadAsync(outcome, listing, title, settings, processed, youtube, ct)
+            return await UploadOutputAsync(
+                    outcome, title, description, listing.RecordedAt, new[] { manifest.Id },
+                    settings, processed, youtube, ct)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -394,10 +403,20 @@ public sealed class ClipBatchService
         }
     }
 
-    private async Task<ClipOutcome> UploadAsync(
+    /// <summary>
+    /// Uploads one finished output and records the result against every clip in it: uploaded,
+    /// or why not. Shared by every path that makes an output and by the retry of one whose
+    /// upload failed, so a retry cannot drift from what a first attempt would have sent.
+    ///
+    /// The output stays where it was written and stays recorded as made whatever happens here:
+    /// only the upload is at stake. The scaled copy, when there is one, is a temporary and goes.
+    /// </summary>
+    private async Task<ClipOutcome> UploadOutputAsync(
         ClipOutcome outcome,
-        ClipListing listing,
         string title,
+        string description,
+        DateTimeOffset? recordedAt,
+        IReadOnlyList<string> ids,
         AppSettings settings,
         ProcessedClipLog processed,
         IYouTubeUploader youtube,
@@ -405,6 +424,12 @@ public sealed class ClipBatchService
     {
         string output = outcome.OutputPath!;
         string workspace = UpscaleWorkspace();
+
+        void Failed(string reason)
+        {
+            foreach (string id in ids) processed.MarkUploadFailed(id, reason);
+            processed.Save(onError: m => _log.Warning(m));
+        }
 
         try
         {
@@ -415,46 +440,173 @@ public sealed class ClipBatchService
 
             var request = new UploadRequest
             {
-                // The scaled copy when there is one; the description still reads from the
-                // lossless file's name, which is the one that carries the clip's identity.
+                // The scaled copy when there is one. The description was worked out from the
+                // lossless file, whose name and timings the scale does not change.
                 FilePath = payload.UploadPath,
                 Title = title,
-                Description = TitleTemplate.Expand(
-                    settings.YouTubeDescriptionTemplate, output,
-                    settings.YouTubeTitleTimestamp, settings.YouTubeRemoveTextPatterns,
-                    highlight: listing.Highlight, recordedAt: listing.RecordedAt,
-                    game: listing.GameName),
+                Description = description,
                 Tags = settings.ParsedTags,
                 PrivacyStatus = settings.YouTubePrivacyStatus,
                 CategoryId = settings.YouTubeCategoryId,
                 MadeForKids = settings.YouTubeMadeForKids,
                 AgeRestricted = settings.YouTubeAgeRestricted,
-                // Keeps the moment without spending title characters on it.
-                RecordedAt = listing.RecordedAt,
+                // Keeps the moment without spending title characters on it; for a join, the
+                // earliest clip in it, which is when its footage begins.
+                RecordedAt = recordedAt,
             };
 
             UploadResult result = await PostAsync(request, youtube, ct).ConfigureAwait(false);
 
             if (!result.Success)
             {
-                // The clip is remuxed and kept; only the upload failed, and the log records it as
-                // remuxed so a later run can upload it without doing the work again.
+                // The output is kept and recorded as made, so a later run uploads it rather
+                // than doing the work again.
                 _log.Error($"  upload failed: {result.Error}");
+                Failed(result.Error ?? "The upload did not complete.");
                 return outcome with { Error = result.Error };
             }
 
             _log.Success($"  {result.VideoUrl}");
-            processed.MarkUploaded(listing.Clip.Manifest.Id, result.VideoId);
+            foreach (string id in ids) processed.MarkUploaded(id, result.VideoId);
 
             // The file stays where it was written: the log records the upload, so nothing is
             // moved and the log's path stays true. The lossless file is the output, never the scaled copy.
             processed.Save(onError: m => _log.Warning(m));
             return outcome with { Uploaded = true, VideoUrl = result.VideoUrl, OutputPath = payload.ArchivePath };
         }
+        catch (OperationCanceledException)
+        {
+            Failed("Cancelled before the upload finished.");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Failed(ex.Message);
+            throw;
+        }
         finally
         {
             // However the upload went, the scaled copy goes. It is not an output.
             TryDeleteDirectory(workspace);
+        }
+    }
+
+    /// <summary>
+    /// Uploads outputs already in the finished folder whose upload failed or never happened,
+    /// without cutting anything again.
+    ///
+    /// Each file is found where the log says (or in "uploaded" beside it, where older versions
+    /// moved files) and hashed: a file that is missing, or whose video is no longer the one
+    /// recorded when it was made, is refused rather than uploaded, and handed back so the caller
+    /// can cut that clip afresh. An entry from before fingerprints were recorded is uploaded as
+    /// found, with a warning. Title and description are the ones recorded at cut time, chapters
+    /// included; a name set on the clip since wins over the recorded title.
+    /// </summary>
+    /// <param name="listings">Current listings by clip id, for names set since; may be empty.</param>
+    public async Task<(IReadOnlyList<ClipOutcome> Outcomes, IReadOnlyList<PendingUpload> Refused)> UploadExistingAsync(
+        IReadOnlyList<PendingUpload> uploads,
+        AppSettings settings,
+        ProcessedClipLog processed,
+        IYouTubeUploader youtube,
+        IReadOnlyDictionary<string, ClipListing>? listings = null,
+        IProgress<BatchProgress>? progress = null,
+        CancellationToken ct = default)
+    {
+        var outcomes = new List<ClipOutcome>();
+        var refused = new List<PendingUpload>();
+        listings ??= new Dictionary<string, ClipListing>();
+
+        for (int i = 0; i < uploads.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            PendingUpload upload = uploads[i];
+            ProcessedClip first = upload.First;
+            listings.TryGetValue(first.Id, out ClipListing? listing);
+            string name = Path.GetFileNameWithoutExtension(upload.OutputPath);
+
+            progress?.Report(new BatchProgress(i, uploads.Count, name, "uploading the finished file"));
+            _log.Info($"[{i + 1}/{uploads.Count}] {name}: uploading the finished file");
+
+            string? path = ClipCleanup.LocateOutput(first);
+            if (path is null)
+            {
+                Refuse(upload, $"the finished file is no longer at {upload.OutputPath}");
+                continue;
+            }
+
+            if (first.OutputVideoMd5 is { Length: > 0 } recorded)
+            {
+                string? actual = await FingerprintAsync(path, ct).ConfigureAwait(false);
+                if (!string.Equals(actual, recorded, StringComparison.OrdinalIgnoreCase))
+                {
+                    Refuse(upload, actual is null
+                        ? "the finished file could not be checked against the one made"
+                        : "the finished file's video is no longer the one made");
+                    continue;
+                }
+            }
+            else
+            {
+                _log.Warning("  no fingerprint was recorded when this was made, so it is uploaded as found.");
+            }
+
+            if (!string.Equals(path, upload.OutputPath, StringComparison.OrdinalIgnoreCase))
+                processed.MoveOutput(upload.OutputPath, path);
+
+            string title = listing?.CustomName is { Length: > 0 } custom ? custom
+                : first.Title.Length > 0 ? first.Title
+                : name;
+
+            string description = first.Description ?? string.Empty;
+            if (first.Description is null)
+            {
+                _log.Info("  made before descriptions were recorded, so it goes up without the chapter list.");
+                if (listing is not null)
+                {
+                    description = TitleTemplate.Expand(
+                        settings.YouTubeDescriptionTemplate, path,
+                        settings.YouTubeTitleTimestamp, settings.YouTubeRemoveTextPatterns,
+                        highlight: upload.Entries.Count == 1 ? listing.Highlight : null,
+                        recordedAt: upload.RecordedAt, game: listing.GameName,
+                        count: upload.Entries.Count);
+                }
+            }
+
+            var outcome = new ClipOutcome
+            {
+                InputPath = listing?.Clip.Path ?? first.ClipFolder,
+                OutputPath = path,
+                Remuxed = true,
+            };
+
+            try
+            {
+                outcomes.Add(await UploadOutputAsync(
+                        outcome, title, description, upload.RecordedAt,
+                        upload.Entries.Select(e => e.Id).ToList(),
+                        settings, processed, youtube, ct)
+                    .ConfigureAwait(false));
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // Recorded against the clips by the upload itself; the file stays as it was.
+                _log.Error($"  {ex.Message}");
+                outcomes.Add(outcome with { Error = ex.Message });
+            }
+        }
+
+        progress?.Report(new BatchProgress(uploads.Count, uploads.Count, string.Empty));
+        return (outcomes, refused);
+
+        void Refuse(PendingUpload upload, string reason)
+        {
+            _log.Warning($"  not uploaded: {reason}.");
+            refused.Add(upload);
         }
     }
 
@@ -553,7 +705,8 @@ public sealed class ClipBatchService
             return new[] { await PublishAsync(
                 stitched, included, settings.YouTubeCompilationTitleTemplate,
                 settings, processed, uploading ? youtube : null,
-                cutToHighlights: false, ct)
+                cutToHighlights: false,
+                _ => CutSignature.Of(CutKind.Join, joined: true, settings), ct)
                 .ConfigureAwait(false) };
         }
         catch (OperationCanceledException)
@@ -632,6 +785,7 @@ public sealed class ClipBatchService
         ProcessedClipLog processed,
         IYouTubeUploader? youtube,
         bool cutToHighlights,
+        Func<ClipListing, string> signatureFor,
         CancellationToken ct,
         int? fights = null)
     {
@@ -651,13 +805,25 @@ public sealed class ClipBatchService
             recordedAt: first.RecordedAt, game: first.GameName,
             count: included.Count, fights: fights ?? stitched.Parts.Count);
 
+        // Worked out now, while the parts are known: they are the chapters, and a retry of a
+        // failed upload has only the log to go on.
+        string description = WithChapters(
+            TitleTemplate.Expand(
+                settings.YouTubeDescriptionTemplate, stitched.OutputPath,
+                settings.YouTubeTitleTimestamp, settings.YouTubeRemoveTextPatterns,
+                highlight: included.Count == 1 ? first.Highlight : null,
+                recordedAt: first.RecordedAt, game: first.GameName,
+                count: included.Count, fights: stitched.Parts.Count),
+            stitched.Parts);
+
         string? fingerprint = await FingerprintAsync(stitched.OutputPath, ct).ConfigureAwait(false);
         foreach (ClipListing listing in included)
         {
             processed.MarkRemuxed(
                 listing.Clip.Manifest.Id, listing.Clip.FolderName, title,
                 stitched.OutputPath, listing.RecordedAt, cutToHighlights,
-                fingerprint, SourceBytesOf(listing.Clip));
+                fingerprint, SourceBytesOf(listing.Clip),
+                description, signatureFor(listing));
         }
 
         processed.Save(onError: m => _log.Warning(m));
@@ -680,89 +846,11 @@ public sealed class ClipBatchService
                 + "YouTube to show them as chapters.");
         }
 
-        string workspace = UpscaleWorkspace();
-
-        try
-        {
-            return await SendAsync(
-                    stitched, included, first, title, settings, processed, youtube, outcome,
-                    workspace, ct)
-                .ConfigureAwait(false);
-        }
-        finally
-        {
-            // However the upload went, the scaled copy goes. It is not an output.
-            TryDeleteDirectory(workspace);
-        }
-    }
-
-    /// <summary>
-    /// Uploads a finished compilation or reel and files the lossless original away.
-    ///
-    /// Split out from PublishAsync so the scratch folder has exactly one place to be cleaned up,
-    /// rather than a try/finally wrapped around the whole of a method that also writes the
-    /// processed log.
-    /// </summary>
-    private async Task<ClipOutcome> SendAsync(
-        ClipStitchResult stitched,
-        IReadOnlyList<ClipListing> included,
-        ClipListing first,
-        string title,
-        AppSettings settings,
-        ProcessedClipLog processed,
-        IYouTubeUploader youtube,
-        ClipOutcome outcome,
-        string workspace,
-        CancellationToken ct)
-    {
-        UploadPayload payload = await PrepareUploadAsync(
-                stitched.OutputPath, settings, workspace, ct)
+        return await UploadOutputAsync(
+                outcome, title, description, first.RecordedAt,
+                included.Select(l => l.Clip.Manifest.Id).ToList(),
+                settings, processed, youtube, ct)
             .ConfigureAwait(false);
-
-        _log.Info("  uploading to YouTube...");
-
-        var request = new UploadRequest
-        {
-            // The scaled copy when there is one. Chapters and description still come from the
-            // lossless file, whose timings the scale does not change.
-            FilePath = payload.UploadPath,
-            Title = title,
-            Description = WithChapters(
-                TitleTemplate.Expand(
-                    settings.YouTubeDescriptionTemplate, stitched.OutputPath,
-                    settings.YouTubeTitleTimestamp, settings.YouTubeRemoveTextPatterns,
-                    highlight: included.Count == 1 ? first.Highlight : null,
-                    recordedAt: first.RecordedAt, game: first.GameName,
-                    count: included.Count, fights: stitched.Parts.Count),
-                stitched.Parts),
-            Tags = settings.ParsedTags,
-            PrivacyStatus = settings.YouTubePrivacyStatus,
-            CategoryId = settings.YouTubeCategoryId,
-            MadeForKids = settings.YouTubeMadeForKids,
-            AgeRestricted = settings.YouTubeAgeRestricted,
-            // The earliest clip in it, which is when the compilation's footage begins.
-            RecordedAt = first.RecordedAt,
-        };
-
-        UploadResult result = await PostAsync(request, youtube, ct).ConfigureAwait(false);
-
-        if (!result.Success)
-        {
-            // The compilation exists and every clip in it is recorded as remuxed, so a later
-            // run uploads it rather than building it again.
-            _log.Error($"  upload failed: {result.Error}");
-            return outcome with { Error = result.Error };
-        }
-
-        _log.Success($"  {result.VideoUrl}");
-
-        foreach (ClipListing listing in included)
-            processed.MarkUploaded(listing.Clip.Manifest.Id, result.VideoId);
-
-        processed.Save(onError: m => _log.Warning(m));
-
-        // The file stays where it was written; the log records the upload.
-        return outcome with { Uploaded = true, VideoUrl = result.VideoUrl, OutputPath = payload.ArchivePath };
     }
 
     /// <summary>Appends the timestamp list to a description, without leaving a blank line when there is none.</summary>
@@ -831,6 +919,12 @@ public sealed class ClipBatchService
         try
         {
             var cuts = new List<(ClipListing Listing, IReadOnlyList<StitchInput> Parts)>();
+
+            // What was asked for each clip, recorded beside the output so a retry of a failed
+            // upload can tell whether the file on disk is still that.
+            string SignatureOf(ClipListing l, bool joined) => CutSignature.Of(
+                wholeClips ? CutKind.WholeCut : CutKind.Reel, joined, settings,
+                optionsFor?.Invoke(l) ?? windowOptions, editFor?.Invoke(l));
 
             for (int i = 0; i < ordered.Count; i++)
             {
@@ -905,7 +999,8 @@ public sealed class ClipBatchService
                         first.GameName, first.RecordedAt, highlight: null,
                         count: cuts.Count, fights: kept),
                     settings.YouTubeCompilationTitleTemplate,
-                    settings, processed, uploading ? youtube : null, options, ct)
+                    settings, processed, uploading ? youtube : null, options,
+                    l => SignatureOf(l, joined: true), ct)
                     .ConfigureAwait(false) };
             }
 
@@ -918,7 +1013,8 @@ public sealed class ClipBatchService
                         parts, new[] { listing },
                         kept => wholeClips ? listing.SuggestedName : HighlightsNameFor(listing, settings, kept),
                         wholeClips ? settings.YouTubeClipTitleTemplate : settings.YouTubeHighlightsTitleTemplate,
-                        settings, processed, uploading ? youtube : null, options, ct)
+                        settings, processed, uploading ? youtube : null, options,
+                        l => SignatureOf(l, joined: false), ct)
                     .ConfigureAwait(false));
             }
 
@@ -953,6 +1049,7 @@ public sealed class ClipBatchService
         ProcessedClipLog processed,
         IYouTubeUploader? youtube,
         RemuxOptions options,
+        Func<ClipListing, string> signatureFor,
         CancellationToken ct)
     {
         try
@@ -970,7 +1067,7 @@ public sealed class ClipBatchService
 
             return await PublishAsync(
                     reel, included, titleTemplate, settings, processed, youtube,
-                    cutToHighlights: true, ct,
+                    cutToHighlights: true, signatureFor, ct,
                     // An intro or outro is a part of the reel but not a fight.
                     fights: parts.Count(p => p.IsFight))
                 .ConfigureAwait(false);

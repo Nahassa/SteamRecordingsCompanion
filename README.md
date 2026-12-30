@@ -78,7 +78,7 @@ the list, check on the right what each will become, then press the one button at
 `input → output`; click it to change either. Next to it are the log, Settings, and a ⋯ menu with
 *Reload clips* (F5) and *Fix timelines*.
 
-**Grid and list.** Clips open as a grid of 16:9 tiles, as in Steam's Recordings view: Steam's
+**Grid, list and sessions.** Clips open as a grid of 16:9 tiles, as in Steam's Recordings view: Steam's
 thumbnail stretched to fill the tile, the clip's length over a pair of scissors in the corner, and
 status badges (*Edited*, *Remuxed*, *Reel*, *Uploaded*, *Pending upload*, *Output missing*) on the
 image. The tile carries no name; click it and the panel on the right shows the name, details and
@@ -86,11 +86,23 @@ what the clip will become. The checkbox appears on hover and stays on a ticked t
 clips are dimmed rather than hidden.
 
 The toggle at the left of the toolbar switches to the list, one row per clip with its output name,
-map, mode, best moment, recording time, status and its own *Whole*/*Highlights* switch. Settings → Library →
-**Open clips in** sets the view the app starts in: *The view used last* (the default), *Grid* or
-*List*. The toggle switches views at any time either way.
+map, mode, best moment, recording time, status and its own *Whole*/*Highlights* switch.
 
 ![List view](docs/screenshots/main-list-dark.png)
+
+Its third button shows **sessions**: one row per Steam recording session, from starting the game
+to closing it. The row gives the day, start time, game and how long the session ran, then a line
+per match read from Steam's timeline (map, mode, rounds, length, and your kills and deaths), and
+the clips saved from that session as tiles in the order they were recorded. Steam's recording is
+one continuous buffer per session and is not split into matches, so neither is this view: the
+matches are a summary, the clips are what you saved. A match Steam restarted after warmup, or one
+you left and rejoined, counts once. Tiles here are the same clips as in the grid, so ticking or
+selecting one is shared, and the status and game filters apply.
+
+![Session view](docs/screenshots/main-sessions-dark.png)
+
+Settings → Library → **Open clips in** sets the view the app starts in: *The view used last* (the
+default), *Grid*, *List* or *Sessions*. The toggle switches views at any time either way.
 
 **Toolbar.** A status dropdown (*All*, *New*, *Remuxed*, *Reels made*, *Uploaded*, *Pending upload*,
 *Output missing*) filters the clips and says how many each holds; statuses no clip has are left
@@ -375,6 +387,28 @@ the time differs in every title — which it does, so the literal *Also remove t
 A scoreline survives it (`Ace 13-9 comeback` has two groups, not three), and so does a date that
 was never followed by a time.
 
+**When an upload fails** (quota, sign-in, a dropped connection, a cancelled run), the finished
+file stays in the Finished videos folder, the clip shows *Pending upload*, and the reason is in
+the right panel and on the badge's tooltip. Nothing has to be cut again:
+
+- **Run** with Upload on uploads the finished file as it is when what is ticked would make that
+  same file: the same mode, cut options, sections and join. The button then says *Upload 1
+  finished video*. Ask for something different, a new Min kills or a reel instead of the whole
+  clip, and it is cut afresh. A joined video goes up again only with exactly its clips ticked,
+  joined.
+- **⋯ → Upload pending videos** sends every finished file still waiting, whatever is ticked or
+  shown.
+
+Either way the file is checked first: its video stream is hashed and compared with the
+fingerprint recorded when it was made. A file that is missing or has changed is not uploaded;
+running its clip cuts it again. Title and description are the ones worked out when the file was
+made, chapter list included, unless the clip has been renamed since. Files made before this
+version have no recorded description, so they go up without the chapter list.
+
+One case it cannot catch: if the app closes after YouTube has accepted a video but before the log
+is saved, the clip still reads as pending, and a retry uploads a second copy. Check your channel
+when a run was cut off mid-upload.
+
 A clip folder names its game only by Steam app id. Counter-Strike 2 is built in; anything
 else is named under **Game names** in settings, as `app id = name` lines.
 
@@ -470,7 +504,7 @@ sign-in - and leaves the old folder where it was.
 ```
 src/SteamRecordingCompanion.Core/    net10.0, no UI reference - the whole pipeline
 src/SteamRecordingCompanion.Gui/     Avalonia window
-tests/                       Core: 558 tests; GUI: 48 headless tests. No ffmpeg or GPU needed
+tests/                       Core: 575 tests; GUI: 54 headless tests. No ffmpeg or GPU needed
 ```
 
 `Core/Steam/` reads what Steam writes beside a clip: `clip.pb` through a small protobuf

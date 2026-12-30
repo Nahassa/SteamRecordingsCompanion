@@ -102,6 +102,137 @@ public class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void A_run_reads_each_clips_options_up_front_so_later_clips_can_ask_from_a_worker_thread()
+    {
+        MainWindow window = Open();
+        Find<NumericUpDown>(window, "Intro").Value = 9;
+        Find<NumericUpDown>(window, "MinKills").Value = 2;
+        List<ClipRow> rows = Rows(window);
+        Func<Core.Execution.ClipListing, Core.Steam.HighlightWindowOptions> optionsFor = window.OptionsSnapshot(rows);
+        var expected = rows.Select(r => optionsFor(r.Listing!)).ToList();
+
+        // Changed after the run started: the run keeps what it was started with.
+        Find<NumericUpDown>(window, "Intro").Value = 30;
+
+        // The run asks from wherever its last await resumed. Reading the boxes there is what
+        // failed every clip after the first with "Call from invalid thread".
+        var asked = Task.Run(() => rows.Select(r => optionsFor(r.Listing!)).ToList()).GetAwaiter().GetResult();
+
+        Assert.Equal(expected, asked);
+        // A clip trimmed in Steam is cut without an intro; the whole-match clips keep the 9 s.
+        Assert.Contains(asked, o => o.Intro == TimeSpan.FromSeconds(9));
+        Assert.DoesNotContain(asked, o => o.Intro == TimeSpan.FromSeconds(30));
+    }
+
+    [AvaloniaFact]
+    public void A_clip_whose_upload_failed_says_why_and_run_offers_to_upload_its_finished_file()
+    {
+        var state = _library.State(s => s.EnableYouTubeUpload = true, useYouTube: true);
+        Core.Steam.ClipFolder dust = Core.Steam.ClipFolder.Discover(_library.Root)
+            .Single(c => File.ReadAllText(c.TimelinePath!).Contains("\"Dust II\"", StringComparison.Ordinal));
+        string output = Path.Combine(_library.Output, "Dust II.mp4");
+        File.WriteAllText(output, "video");
+        state.Processed.MarkRemuxed(dust.Manifest.Id, dust.FolderName, "CS2 - Dust II", output,
+            cutSignature: Core.Execution.CutSignature.Of(Core.Execution.CutKind.Remux, joined: false, state.Settings));
+        state.Processed.MarkUploadFailed(dust.Manifest.Id, "The request cannot be completed because you have exceeded your quota.");
+
+        var window = new MainWindow(state) { Width = 1280, Height = 780 };
+        window.Show();
+        Settle(window);
+
+        ClipRow row = Rows(window).Single(r => r.Detail.StartsWith("Dust", StringComparison.Ordinal));
+        Assert.True(row.ShowPending);
+        Assert.Contains("exceeded your quota", row.PendingTip, StringComparison.Ordinal);
+        Assert.Equal("Upload pending videos (1)", Find<MenuItem>(window, "UploadPendingItem").Header);
+
+        Find<ListBox>(window, "Clips").SelectedItem = row;
+        Settle(window);
+        Assert.Contains("Upload failed: The request cannot be completed", Find<TextBlock>(window, "ClipInfo").Text, StringComparison.Ordinal);
+
+        // Only that clip ticked, as a whole clip: its finished file is what Run would make, so it goes up as it is.
+        foreach (ClipRow r in Rows(window)) r.IsChecked = ReferenceEquals(r, row);
+        row.Mode = Core.Execution.ClipMode.Whole;
+        Settle(window);
+        Button go = Find<Button>(window, "Go");
+        Assert.Equal("Upload 1 finished video", go.Content);
+
+        // Asked for as a reel, it would be a different file, so it is cut.
+        row.Mode = Core.Execution.ClipMode.Highlights;
+        Settle(window);
+        Assert.Equal("Make 1 reel", go.Content);
+
+        // With upload off there is nothing to send.
+        row.Mode = Core.Execution.ClipMode.Whole;
+        Find<ToggleSwitch>(window, "Upload").IsChecked = false;
+        Settle(window);
+        Assert.Equal("Remux 1 clip", go.Content);
+    }
+
+    [AvaloniaFact]
+    public void The_session_view_puts_clips_from_one_session_in_one_row_and_a_click_selects_a_clip()
+    {
+        (SampleLibrary.Sample clip, SampleLibrary.Sample session) = SampleLibrary.SecondInInferno();
+        _library.Write(clip, within: session);
+        MainWindow window = Open(s => s.LibraryView = Core.Configuration.LibraryView.Sessions);
+
+        Assert.True(Find<RadioButton>(window, "ViewSessions").IsChecked);
+        Assert.False(Find<ListBox>(window, "Clips").IsVisible);
+        Assert.True(Find<ScrollViewer>(window, "SessionScroll").IsVisible);
+
+        var sessions = ((IEnumerable<SessionRow>)Find<ItemsControl>(window, "SessionList").ItemsSource!).ToList();
+        Assert.Equal(5, sessions.Count);
+        SessionRow inferno = sessions[0];
+        Assert.Equal(2, inferno.Clips.Count);
+        Assert.Equal("Inferno", Assert.Single(inferno.Matches).Map);
+        // Recorded order within the session; and the very rows the other views show.
+        Assert.True(inferno.Clips[0].RecordedAt < inferno.Clips[1].RecordedAt);
+        Assert.All(sessions.SelectMany(s => s.Clips), r => Assert.Contains(r, Rows(window)));
+
+        // Click the first Inferno tile: the right panel follows, and the tile is marked selected.
+        Border tile = Find<ItemsControl>(window, "SessionList").GetVisualDescendants().OfType<Border>()
+            .First(b => b.Classes.Contains("tile") && ReferenceEquals(b.DataContext, inferno.Clips[0]));
+        Point centre = tile.TranslatePoint(new Point(tile.Bounds.Width / 2, tile.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(centre, MouseButton.Left);
+        window.MouseUp(centre, MouseButton.Left);
+        Settle(window);
+        Assert.Same(inferno.Clips[0], Find<ListBox>(window, "Clips").SelectedItem);
+        Assert.True(inferno.Clips[0].IsSelected);
+        Assert.False(inferno.Clips[1].IsSelected);
+        Assert.Contains("selected", tile.Classes);
+
+        // Ticks are shared: untick here, and the grid has it unticked too.
+        CheckBox tick = tile.GetVisualDescendants().OfType<CheckBox>().Single();
+        tick.IsChecked = false;
+        Find<RadioButton>(window, "ViewGrid").IsChecked = true;
+        Settle(window);
+        Assert.False(inferno.Clips[0].IsChecked);
+        Assert.True(Find<ListBox>(window, "Clips").IsVisible);
+        Assert.False(Find<ScrollViewer>(window, "SessionScroll").IsVisible);
+    }
+
+    [AvaloniaFact]
+    public void The_status_filter_applies_to_the_session_view()
+    {
+        var state = _library.State(s => s.LibraryView = Core.Configuration.LibraryView.Sessions);
+        Core.Steam.ClipFolder dust = Core.Steam.ClipFolder.Discover(_library.Root)
+            .Single(c => File.ReadAllText(c.TimelinePath!).Contains("\"Dust II\"", StringComparison.Ordinal));
+        string output = Path.Combine(_library.Output, "Dust II.mp4");
+        File.WriteAllText(output, "video");
+        state.Processed.MarkRemuxed(dust.Manifest.Id, dust.FolderName, "CS2 - Dust II", output);
+        var window = new MainWindow(state) { Width = 1280, Height = 780 };
+        window.Show();
+        Settle(window);
+
+        ComboBox status = Find<ComboBox>(window, "StatusFilter");
+        status.SelectedItem = status.Items.Cast<object>().Single(i => i.ToString()!.StartsWith("Remuxed", StringComparison.Ordinal));
+        Settle(window);
+
+        var sessions = ((IEnumerable<SessionRow>)Find<ItemsControl>(window, "SessionList").ItemsSource!).ToList();
+        SessionRow only = Assert.Single(sessions);
+        Assert.Equal("Dust II", Assert.Single(only.Matches).Map);
+    }
+
+    [AvaloniaFact]
     public void Ticking_a_tile_ticks_the_clip_and_clicking_it_selects_it()
     {
         MainWindow window = Open();

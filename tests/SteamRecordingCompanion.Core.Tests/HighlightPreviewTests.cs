@@ -113,4 +113,12 @@ public class MixedRunDescribeTests
     [InlineData(2, 3, true, "Join 2 clips into one reel, join 3 clips into one video")]
     public void Says_what_the_run_will_do(int highlights, int whole, bool join, string expected) =>
         Assert.Equal(expected, MixedRun.Describe(highlights, whole, join));
+
+    [Theory]
+    [InlineData(0, 0, 1, "Upload 1 finished video")]
+    [InlineData(0, 0, 2, "Upload 2 finished videos")]
+    [InlineData(1, 0, 1, "Upload 1 finished video, make 1 reel")]
+    [InlineData(1, 2, 1, "Upload 1 finished video, make 1 reel, remux 2 clips")]
+    public void Says_when_finished_files_go_up_as_they_are(int highlights, int whole, int finished, string expected) =>
+        Assert.Equal(expected, MixedRun.Describe(highlights, whole, join: false, finished));
 }

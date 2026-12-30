@@ -53,6 +53,9 @@ public sealed class SessionTimeline
         Entries = entries.OrderBy(e => e.Time).ToList();
     }
 
+    /// <summary>Where the last entry ends: how much of the session this timeline has seen.</summary>
+    public TimeSpan End => Entries.Count == 0 ? TimeSpan.Zero : Entries.Max(e => e.End);
+
     /// <summary>Entries beginning inside the window.</summary>
     public IEnumerable<TimelineEntry> EntriesIn(TimeSpan start, TimeSpan end) =>
         Entries.Where(e => e.Time >= start && e.Time <= end);

@@ -26,6 +26,9 @@ public sealed record ClipStatus
     /// <summary>The video it was uploaded as, when the log recorded one. Shared by every clip of a compilation.</summary>
     public string? YouTubeVideoId { get; init; }
 
+    /// <summary>Why the last upload failed, while the clip is still waiting to go up.</summary>
+    public string? UploadError { get; init; }
+
     /// <summary>Where to watch it, or null when it was not uploaded or no id was recorded.</summary>
     public string? YouTubeUrl =>
         Uploaded && YouTubeVideoId is { Length: > 0 } id ? Youtube.UploadResult.UrlFor(id) : null;
@@ -70,6 +73,7 @@ public sealed record ClipStatus
                 && !exists(entry.OutputPath),
             CutToHighlights = entry.CutToHighlights,
             YouTubeVideoId = entry.YouTubeVideoId,
+            UploadError = uploaded ? null : entry.UploadError,
         };
     }
 }

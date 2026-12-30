@@ -53,7 +53,7 @@ public sealed partial class SettingsWindow : Window
         Upscale.ItemsSource = new[] { OffLabel, "1080p", "1440p" };
         TimestampBox.ItemsSource = new[] { KeepLabel, DateOnlyLabel, NoneLabel };
         LaunchBox.ItemsSource = new[] { SinceLastSessionLabel, TodayLabel, NothingLabel };
-        StartupViewBox.ItemsSource = new[] { LastUsedViewLabel, GridViewLabel, ListViewLabel };
+        StartupViewBox.ItemsSource = new[] { LastUsedViewLabel, GridViewLabel, ListViewLabel, SessionsViewLabel };
         CredentialsNote.Text = $"Credentials and sign-in tokens live in {AppPaths.DataDirectory}";
 
         Nav.SelectionChanged += (_, _) => ShowPage((SettingsPage)Math.Max(0, Nav.SelectedIndex));
@@ -198,11 +198,13 @@ public sealed partial class SettingsWindow : Window
     internal const string LastUsedViewLabel = "The view used last";
     internal const string GridViewLabel = "Grid";
     internal const string ListViewLabel = "List";
+    internal const string SessionsViewLabel = "Sessions";
 
     private static string LabelFor(StartupView view) => view switch
     {
         StartupView.Grid => GridViewLabel,
         StartupView.List => ListViewLabel,
+        StartupView.Sessions => SessionsViewLabel,
         _ => LastUsedViewLabel,
     };
 
@@ -210,6 +212,7 @@ public sealed partial class SettingsWindow : Window
     {
         GridViewLabel => StartupView.Grid,
         ListViewLabel => StartupView.List,
+        SessionsViewLabel => StartupView.Sessions,
         _ => StartupView.LastUsed,
     };
 

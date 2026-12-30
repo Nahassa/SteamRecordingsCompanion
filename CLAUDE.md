@@ -24,8 +24,8 @@ The second command returning anything means the branch is behind. Rebase or star
 
 ```bash
 dotnet build                                   # all four projects, 0 warnings expected
-dotnet test tests/SteamRecordingCompanion.Core.Tests  # 558 tests
-dotnet test tests/SteamRecordingCompanion.Gui.Tests   # 48 headless window tests
+dotnet test tests/SteamRecordingCompanion.Core.Tests  # 575 tests
+dotnet test tests/SteamRecordingCompanion.Gui.Tests   # 54 headless window tests
 SCREENSHOT_DIR=/some/dir dotnet test tests/SteamRecordingCompanion.Gui.Tests --filter Screenshots
 ```
 
@@ -94,6 +94,12 @@ opened none on return, so "inside a phase" is not "in the match": `SessionTimeli
 also counts rounds that start after a phase closed. Measured gamemode values: 1 playing, 3 menu,
 4 loading.
 
+The same session shows the other way Steam splits a match: Inferno opened a 65-second phase holding
+round 1, closed it at 4:44.013 and opened the real match on the same millisecond, at round 1 again.
+`RecordingSession.MatchesIn` joins a piece to the match before it on the same map and mode when it
+starts where that one ended, or when no round 1 starts inside it; a round 1 after a gap is a new
+match. On this session that gives Inferno 23 rounds 11/15 and Mirage 23 rounds 15/15, kills/deaths.
+
 `NewClip` and `ClipSaver` write a clip in this layout. `ProtobufMessage` edits clip.pb in place,
 so fields not understood survive; the tests rewrite every real clip.pb and session.mpd with their
 own values and require the same bytes back. Keep it that way: a writer that rebuilt the file from
@@ -121,6 +127,13 @@ Exit code 0 has never been evidence here.
   bin, never an outright delete. Steam clip outputs are no longer moved
   on upload (the log is the record); if anything ever moves one, call
   `ProcessedClipLog.MoveOutput`. `LocateOutput` finds files older versions moved into `uploaded`.
+
+- Retrying a failed upload (`ClipBatchService.UploadExistingAsync`) needs the same proof the other
+  way round: the finished file's video md5 must still be `OutputVideoMd5`, or it is refused and
+  the clip cut again. Run reuses a file only when `CutSignature` - kind of cut, join, every cut
+  option and edit - matches what is asked now; a joined file only for exactly its clips. Every
+  path uploads through `UploadOutputAsync`, which records `UploadError` on failure, so a retry
+  sends the title and description (chapters included) recorded at cut time.
 
 ## Architecture
 
